@@ -13,7 +13,7 @@ from typing import Dict
 
 APP_NAME = "京东供应商标签生成器"
 APP_SLUG = "jd-supplier-label-generator"
-APP_VERSION = "1.1.3"
+APP_VERSION = "1.1.4"
 GITHUB_REPOSITORY = "xgb819/jd-supplier-label-generator"
 GITHUB_RELEASES_URL = f"https://github.com/{GITHUB_REPOSITORY}/releases"
 GITHUB_LATEST_RELEASE_API = f"https://api.github.com/repos/{GITHUB_REPOSITORY}/releases/latest"
@@ -465,6 +465,7 @@ from PyQt5.QtGui import (
 from main.common.config import ConfigManager
 import webbrowser
 from main.label.label_generator import LabelGenerator
+from main.label.sku80 import barcode_cell_text, write_sku80_label
 from main.label.carton_mark_generator import (
     CartonMarkGenerator,
     ShantouBCartonMarkGenerator,
@@ -1002,7 +1003,8 @@ PLAIN_LABEL_TEMPLATE_NAME = "label_plain_60x40mm.pld"
 def get_label_sheet_columns(worksheet):
     """按首行表头定位标签数据列，兼容省略 69码、SN 的表格。"""
     aliases = {
-        "sku": {"商品编号", "sku"},
+        "sku": {"商品编号", "商品编码", "sku"},
+        "code80": {"80码"},
         "brand": {"品牌", "玩具店铺", "店铺"},
         "code69": {"69码", "69码编号"},
         "sn": {"sn", "sn码", "sn序列号"},
@@ -2842,6 +2844,7 @@ class SupplierLabelGeneratorWindow(QMainWindow):
                 "label_no_69_15": gui_dir / "templates" / "label_no_69_15.pld",
                 "label_no_69_16": gui_dir / "templates" / "label_no_69_16.pld",
                 "label_plain": gui_dir / "templates" / PLAIN_LABEL_TEMPLATE_NAME,
+                "label_sku_80": gui_dir / "templates" / "label_sku_80.pld",
             }
             
             print(f"[DEBUG] sheet_mapping keys: {list(self.sheet_mapping.keys())}")
@@ -2894,7 +2897,11 @@ class SupplierLabelGeneratorWindow(QMainWindow):
                     
                     for row in range(2, ws.max_row + 1):
                         # 读取行数据
-                        sku = str(ws.cell(row, columns["sku"]).value or "").strip()
+                        sku = barcode_cell_text(ws.cell(row, columns["sku"]).value)
+                        code80 = (
+                            barcode_cell_text(ws.cell(row, columns["code80"]).value)
+                            if "code80" in columns else ""
+                        )
                         brand_cell = str(ws.cell(row, columns["brand"]).value or "").strip()
                         raw_code69 = ws.cell(row, columns["code69"]).value if has_code69_column else None
                         code69 = "" if raw_code69 is None else str(raw_code69).strip()
@@ -2918,7 +2925,15 @@ class SupplierLabelGeneratorWindow(QMainWindow):
                         is_no_69 = code69 == "0" and bool(sn_full)
                         
                         try:
-                            if is_plain_label:
+                            if code80 not in ("", "/"):
+                                output_path = unique_label_output_path(sheet_folder, template_filename)
+                                write_sku80_label(
+                                    default_templates["label_sku_80"], output_path,
+                                    brand=brand_cell, number=template_filename, sku=sku,
+                                    code80=code80, date=export_date,
+                                )
+                                generated_count += 1
+                            elif is_plain_label:
                                 # 不含 69码、SN 的通用标签；编号就是产品名称和目标文件名。
                                 product_name = template_filename
                                 seq_num = "1"
@@ -3031,7 +3046,7 @@ class SupplierLabelGeneratorWindow(QMainWindow):
                         
                         except Exception as e:
                             print(f"[DEBUG] 行{row}生成标签失败: {str(e)}")
-                            skipped_rows.append(sku)
+                            skipped_rows.append(f"{sku}（{e}）")
             
             # 显示统计信息
             self.show_export_summary(total_count, generated_count, {}, skipped_rows)
