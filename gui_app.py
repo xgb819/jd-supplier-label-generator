@@ -13,7 +13,7 @@ from typing import Dict
 
 APP_NAME = "京东供应商标签生成器"
 APP_SLUG = "jd-supplier-label-generator"
-APP_VERSION = "1.1.4"
+APP_VERSION = "1.1.5"
 GITHUB_REPOSITORY = "xgb819/jd-supplier-label-generator"
 GITHUB_RELEASES_URL = f"https://github.com/{GITHUB_REPOSITORY}/releases"
 GITHUB_LATEST_RELEASE_API = f"https://api.github.com/repos/{GITHUB_REPOSITORY}/releases/latest"
@@ -1631,15 +1631,18 @@ class SupplierLabelGeneratorWindow(QMainWindow):
 
         try:
             summary = self._build_return_pickup_workbook(output_path)
-            QMessageBox.information(
-                self,
-                "生成完成",
+            message = (
                 f"预约取货表已生成。\n\n"
                 f"商品：{summary['sku_count']} 个\n"
                 f"退货单：{summary['order_count']} 个\n"
                 f"合计：{summary['total_quantity']} 件\n\n"
-                f"保存位置：{output_path}",
+                f"保存位置：{output_path}"
             )
+            if summary["missing_tracking"]:
+                message += "\n\n以下退货单已保留，寄回快递单号留空：\n" + "\n".join(summary["missing_tracking"])
+                QMessageBox.warning(self, "已生成，部分订单缺少运单号", message)
+            else:
+                QMessageBox.information(self, "生成完成", message)
         except Exception as error:
             QMessageBox.critical(self, "生成失败", str(error))
 
@@ -1762,7 +1765,7 @@ class SupplierLabelGeneratorWindow(QMainWindow):
             tracking_number = self._normalize_excel_id(
                 logistics_ws.cell(row_index, logistics_headers["运单号"]).value
             )
-            if business_id:
+            if business_id and tracking_number:
                 tracking_map[business_id] = tracking_number
         logistics_wb.close()
 
@@ -1790,15 +1793,12 @@ class SupplierLabelGeneratorWindow(QMainWindow):
                 model_map[sku] = str(model_code).strip()
         models_wb.close()
 
-        missing_tracking = [order for order in orders if not tracking_map.get(order)]
+        missing_tracking = [
+            f"{order_institution[order]}：{order}" for order in orders if order not in tracking_map
+        ]
         missing_models = [sku for sku in skus if not model_map.get(sku)]
-        errors = []
-        if missing_tracking:
-            errors.append("物流预约数据缺少以下业务单号的运单号：\n" + "、".join(missing_tracking))
         if missing_models:
-            errors.append("机型表缺少以下 SKU 的编码：\n" + "、".join(missing_models))
-        if errors:
-            raise ValueError("\n\n".join(errors))
+            raise ValueError("机型表缺少以下 SKU 的编码：\n" + "、".join(missing_models))
 
         pivot = defaultdict(Decimal)
         for order_id, sku, _, qty in rows:
@@ -1852,7 +1852,7 @@ class SupplierLabelGeneratorWindow(QMainWindow):
         tracking_row = worksheet.max_row + 1
         worksheet.append([
             source_date, "寄回快递单号", None, None,
-            *[tracking_map[order] for order in orders],
+            *[tracking_map.get(order) for order in orders],
         ])
         order_row = worksheet.max_row + 1
         worksheet.append([
@@ -1952,6 +1952,7 @@ class SupplierLabelGeneratorWindow(QMainWindow):
         return {
             "sku_count": len(skus),
             "order_count": len(orders),
+            "missing_tracking": missing_tracking,
             "total_quantity": int(grand_total) if grand_total == grand_total.to_integral() else float(grand_total),
         }
     

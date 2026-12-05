@@ -19,7 +19,7 @@
 
 ### 方式一：使用安装程序（推荐）
 
-下载最新的 `jd-supplier-label-generator-v1.1.4-20261203.exe` 并运行安装程序。
+下载最新的 `jd-supplier-label-generator-v1.1.5-20261205.exe` 并运行安装程序。
 
 ### 方式二：从源代码运行
 
