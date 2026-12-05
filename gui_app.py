@@ -1533,7 +1533,7 @@ class SupplierLabelGeneratorWindow(QMainWindow):
                 if cell.value not in (None, "")
             }
             if {
-                "退货单号", "商品编码", "实退数量", "退货机构", "制单日期"
+                "退货单号", "商品编码", "实退数量", "退货机构"
             }.issubset(headers):
                 detected.add("returns")
             if {"业务单号", "运单号"}.issubset(headers):
@@ -1640,7 +1640,10 @@ class SupplierLabelGeneratorWindow(QMainWindow):
             )
             if summary["missing_tracking"]:
                 message += "\n\n以下退货单已保留，寄回快递单号留空：\n" + "\n".join(summary["missing_tracking"])
-                QMessageBox.warning(self, "已生成，部分订单缺少运单号", message)
+            if summary["order_date"] is None:
+                message += "\n\n本批次没有可识别的物流下单时间，日期已留空。"
+            if summary["missing_tracking"] or summary["order_date"] is None:
+                QMessageBox.warning(self, "已生成，请核对预约信息", message)
             else:
                 QMessageBox.information(self, "生成完成", message)
         except Exception as error:
@@ -1682,7 +1685,7 @@ class SupplierLabelGeneratorWindow(QMainWindow):
         returns_ws = returns_wb.active
         returns_headers = header_map(returns_ws)
         required_return_headers = {
-            "退货单号", "商品编码", "实退数量", "退货机构", "制单日期"
+            "退货单号", "商品编码", "实退数量", "退货机构"
         }
         if not required_return_headers.issubset(returns_headers):
             raise ValueError("退货订单明细缺少必要字段。")
@@ -1690,7 +1693,6 @@ class SupplierLabelGeneratorWindow(QMainWindow):
         rows = []
         order_first_seen = {}
         sku_first_seen = {}
-        source_date = None
         for row_index in range(2, returns_ws.max_row + 1):
             order_id = self._normalize_excel_id(
                 returns_ws.cell(row_index, returns_headers["退货单号"]).value
@@ -1709,25 +1711,9 @@ class SupplierLabelGeneratorWindow(QMainWindow):
             rows.append((order_id, sku, institution, qty))
             order_first_seen.setdefault(order_id, len(order_first_seen))
             sku_first_seen.setdefault(sku, len(sku_first_seen))
-            if source_date is None:
-                raw_date = returns_ws.cell(
-                    row_index, returns_headers["制单日期"]
-                ).value
-                if isinstance(raw_date, datetime):
-                    source_date = raw_date.replace(
-                        hour=0, minute=0, second=0, microsecond=0
-                    )
-                elif isinstance(raw_date, date):
-                    source_date = datetime.combine(raw_date, datetime.min.time())
-                else:
-                    match = re.search(r"(\d{4})-(\d{1,2})-(\d{1,2})", str(raw_date))
-                    if match:
-                        source_date = datetime(*map(int, match.groups()))
         returns_wb.close()
         if not rows:
             raise ValueError("退货订单明细中没有可生成的数据。")
-        if source_date is None:
-            raise ValueError("无法从退货订单明细识别制单日期。")
 
         order_institution = {}
         for order_id, _, institution, _ in rows:
@@ -1758,6 +1744,8 @@ class SupplierLabelGeneratorWindow(QMainWindow):
         if not {"业务单号", "运单号"}.issubset(logistics_headers):
             raise ValueError("物流预约数据缺少业务单号或运单号字段。")
         tracking_map = {}
+        source_date = None
+        date_column = logistics_headers.get("下单时间")
         for row_index in range(2, logistics_ws.max_row + 1):
             business_id = self._normalize_excel_id(
                 logistics_ws.cell(row_index, logistics_headers["业务单号"]).value
@@ -1767,6 +1755,17 @@ class SupplierLabelGeneratorWindow(QMainWindow):
             )
             if business_id and tracking_number:
                 tracking_map[business_id] = tracking_number
+            if source_date is None and date_column and business_id in order_institution:
+                value = logistics_ws.cell(row_index, date_column).value
+                if isinstance(value, date):
+                    source_date = value.date() if isinstance(value, datetime) else value
+                elif isinstance(value, str):
+                    match = re.match(r"\s*(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?!\d)", value)
+                    if match:
+                        try:
+                            source_date = date(*map(int, match.groups()))
+                        except ValueError:
+                            continue
         logistics_wb.close()
 
         models_wb = openpyxl.load_workbook(
@@ -1953,6 +1952,7 @@ class SupplierLabelGeneratorWindow(QMainWindow):
             "sku_count": len(skus),
             "order_count": len(orders),
             "missing_tracking": missing_tracking,
+            "order_date": source_date,
             "total_quantity": int(grand_total) if grand_total == grand_total.to_integral() else float(grand_total),
         }
     

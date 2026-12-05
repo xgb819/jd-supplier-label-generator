@@ -19,7 +19,12 @@ class ReturnPickupTests(unittest.TestCase):
                     [12, 101, 3, "西安", "2026-12-05"],
                     [13, 102, 4, "西安", "2026-12-05"],
                 ],
-                "logistics": [["业务单号", "运单号"], [11, "JD123"], [11, None], [12, None]],
+                "logistics": [
+                    ["业务单号", "运单号", "下单时间"],
+                    [99, "不属于本批", "2026-12-01"],
+                    [11, "JD123", "2026-12-06 13:39:43"],
+                    [11, None], [12, None],
+                ],
                 "models": [["SKU", "编码"], [101, "型号A"], [102, "型号B"]],
             }
             files = {}
@@ -40,6 +45,7 @@ class ReturnPickupTests(unittest.TestCase):
             book = load_workbook(result)
             rows = list(book.active.values)
             book.close()
+            self.assertEqual({row[0].date().isoformat() for row in rows[1:]}, {"2026-12-06"})
             self.assertEqual(rows[0][4:], ("北京", "西安", "西安2"))
             self.assertEqual(rows[-3][3:], (9, 2, 3, 4))
             self.assertEqual(rows[-2][4:], ("JD123", None, None))
